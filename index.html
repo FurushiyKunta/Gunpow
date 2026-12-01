@@ -73,6 +73,7 @@ table.cal{border-collapse:separate;border-spacing:0;font-size:13px}
 .map{position:relative;background:#f8fbff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .map svg{display:block;width:100%;height:auto}
 #lmap{height:330px;border-radius:12px}
+.compass{position:absolute;top:6px;right:6px;width:46px;height:52px;z-index:500;pointer-events:none}
 .fr{display:flex;justify-content:space-between;align-items:center;padding:8px 2px;border-bottom:1px solid #eef2f7}
 .fr:last-child{border:0}
 .dot{display:inline-block;width:12px;height:12px;border-radius:99px;margin-right:6px;vertical-align:middle}
@@ -349,10 +350,14 @@ function recordForm(){const d=draft;const res=nearestResorts(S.lastPos);
 let cardOpt={ratio:"post",show:{fresh:true,gunma:true,km:true,snowq:true,stars:false}},cardBlob=null;
 function dayNumber(r){const se=seasonOf(r.date);const ds=[...new Set(S.records.filter(x=>seasonOf(x.date)===se).map(x=>x.date))].sort();return ds.indexOf(r.date)+1}
 function gunmaCount(r){const se=seasonOf(r.date);return new Set(S.records.filter(x=>seasonOf(x.date)===se&&x.date<=r.date).map(x=>x.resort)).size}
+function cardGearChoices(r){const gs=GT_KEYS.map(t=>r.gear&&r.gear[t]&&S.gear.find(g=>g.id===r.gear[t])).filter(Boolean);
+ if(!gs.length)return `<div class="lb">載せるギア</div><div class="mu">この記録にはギアが選ばれていません(「直す」で選べます)</div>`;
+ const on=r.cardGear||[];return `<div class="lb">載せるギア(カードの下の方に出ます)</div><div>${gs.map(g=>`<button class="ch ${on.includes(g.id)?"on":""}" onclick="App.cGear('${r.id}','${g.id}')">${GT[g.type].label}: ${esc(gearName(g))}</button>`).join("")}</div>`}
 function cardView(id){const r=S.records.find(x=>x.id===id);if(!r)return "記録が見つかりません";
  let h=`<button class="ch" onclick="App.go('log')">← 記録の一覧</button><div style="margin:6px 0">${[["post","投稿 4:5"],["story","ストーリーズ 9:16"]].map(([k,l])=>`<button class="ch ${cardOpt.ratio===k?"on":""}" onclick="App.cRatio('${k}')">${l}</button>`).join("")}</div>
  <canvas id="cv" class="card" style="max-width:${cardOpt.ratio==="story"?260:340}px"></canvas>
  <div class="lb">カードに載せる</div><div>${[["fresh","新雪"],["gunma","群馬制覇"],["km","距離"],["snowq","雪質"],["stars","満足度"]].map(([k,l])=>`<button class="ch ${cardOpt.show[k]?"on":""}" onclick="App.cShow('${k}')">${l}</button>`).join("")}</div>
+ ${cardGearChoices(r)}
  ${r.photos&&r.photos.length>1?`<div class="lb">背景の写真</div><div class="thumbs">${r.photos.map((p,i)=>`<img src="${PHOTOS[p]||""}" style="${(r.cardPhoto||0)===i?"outline:3px solid #0284c7":""}" onclick="App.cPhoto('${r.id}',${i})">`).join("")}</div>`:""}
  <div style="height:10px"></div><button class="bt pri" onclick="App.share('${r.id}')">📤 共有(Instagram / X / Threads)</button><button class="bt sec" onclick="App.download('${r.id}')">⬇ 画像を保存</button>
  <div class="mu">Instagramのストーリーズへは、一度「画像を保存」してからInstagramで選ぶと確実です。</div>`;return h}
@@ -367,14 +372,15 @@ async function drawCard(id){const r=S.records.find(x=>x.id===id);const cv=$("#cv
  const sh=g.createLinearGradient(0,H*.35,0,H);sh.addColorStop(0,"rgba(12,74,110,0)");sh.addColorStop(1,"rgba(12,74,110,.88)");g.fillStyle=sh;g.fillRect(0,0,W,H);
  const tp=g.createLinearGradient(0,0,0,260);tp.addColorStop(0,"rgba(0,0,0,.35)");tp.addColorStop(1,"rgba(0,0,0,0)");g.fillStyle=tp;g.fillRect(0,0,W,260);
  const F='"Hiragino Sans","Noto Sans JP",system-ui,sans-serif';g.fillStyle="#fff";g.textBaseline="alphabetic";g.shadowColor="rgba(0,0,0,.35)";g.shadowBlur=12;
- const top=cardOpt.ratio==="story"?190:80;g.font=`700 44px ${F}`;g.fillText(`20${seasonOf(r.date).replace("-","-")} SEASON`,70,top);
+ const top=cardOpt.ratio==="story"?190:80;g.font=`700 44px ${F}`;g.fillText(`20${seasonOf(r.date)} SEASON`,70,top);g.textAlign="right";g.fillText(`DAY ${dayNumber(r)}`,W-70,top);g.textAlign="left";
  g.font=`600 40px ${F}`;g.fillText(md(r.date),70,top+56);
  const by=H-(cardOpt.ratio==="story"?330:120);const lines=[];const st=cardOpt.show;
  if(st.fresh&&r.fresh!=null&&r.fresh>0)lines.push(`❄ 新雪 ${r.fresh}cm`);if(st.snowq&&r.snowq)lines.push(r.snowq+(r.snowq==="パウダー"?" ◎":""));
  if(st.gunma)lines.push(`群馬制覇 ${gunmaCount(r)}/${RESORTS.length}`);if(st.km&&r.km)lines.push(`${r.km} km`);if(st.stars&&r.stars)lines.push("★".repeat(r.stars));
- let y=by;g.font=`700 46px ${F}`;for(let i=lines.length-1;i>=0;i-=2){const t=lines.slice(Math.max(0,i-1),i+1).join("   ");g.fillText(t,70,y);y-=66}
- g.font=`800 92px ${F}`;g.fillText((R(r.resort)?.name||"")+"",70,y-14);y-=120;
- g.font=`900 260px ${F}`;g.fillText(`DAY ${dayNumber(r)}`,56,y);
+ let y=by;const gl=(r.cardGear||[]).map(id=>S.gear.find(x=>x.id===id)).filter(Boolean).sort((a,b)=>GT_KEYS.indexOf(a.type)-GT_KEYS.indexOf(b.type));
+ if(gl.length){g.font=`600 34px ${F}`;for(let i=gl.length-1;i>=0;i--){g.fillText(`${GT[gl[i].type].label}  ${gearName(gl[i])}`,70,y,W-140);y-=48}y-=18}
+ g.font=`700 46px ${F}`;for(let i=lines.length-1;i>=0;i-=2){const t=lines.slice(Math.max(0,i-1),i+1).join("   ");g.fillText(t,70,y);y-=66}
+ g.font=`800 92px ${F}`;g.fillText((R(r.resort)?.name||"")+"",70,y-14);
  g.shadowBlur=0;g.font=`700 34px ${F}`;g.textAlign="right";g.fillStyle="rgba(255,255,255,.9)";g.fillText("🏂 ぐんパウ",W-50,H-(cardOpt.ratio==="story"?250:50));g.textAlign="left";
  cardBlob=await new Promise(ok=>cv.toBlob(ok,"image/jpeg",.9))}
 async function shareCard(id){const r=S.records.find(x=>x.id===id);if(!cardBlob)await drawCard(id);const f=new File([cardBlob],`gunpow-${r.date}.jpg`,{type:"image/jpeg"});
@@ -434,7 +440,7 @@ V.fr=()=>{
   <div style="height:10px"></div><button class="bt pri" onclick="App.makeGroup()">グループを作る</button><div class="lb">合言葉で入る</div><input id="gcode" placeholder="例: ゆき-4821"><div style="height:8px"></div><button class="bt sec" onclick="App.joinGroup()">入る</button></div>`}
  else{const g=S.group;h+=`<div class="cd rw"><div><b>${esc(g.name)}</b><div class="mu">合言葉: <b style="font-size:15px;color:#0f172a">${esc(g.code)}</b>(${md(g.date)})</div></div><button class="bt sm gry" onclick="App.leaveGroup()">抜ける</button></div>`}
  h+=`<div style="margin:4px 0 6px"><select onchange="App.frRes(this.value)">${sortedResorts().map(r=>`<option value="${r.id}" ${frResort===r.id?"selected":""}>${r.name}${SKIMAPS[r.id]?"(自作マップ)":""}</option>`).join("")}</select></div>`;
- h+=SKIMAPS[frResort]?`<div class="map" id="smap">${skiSvg(frResort)}</div>`:`<div id="lmap"></div>`;
+ h+=SKIMAPS[frResort]?`<div class="map" id="smap">${skiSvg(frResort)}</div>`:`<div class="map" style="border:0">${COMPASS}<div id="lmap"></div></div><div class="mu" style="padding:4px 2px">上が北</div>`;
  if(pinMode)h+=`<div class="note">地図の集合場所を押してください</div>`;
  const ms=frMembers();const st=S.rules.stale*60000;
  h+=`<div class="cd" style="margin-top:8px">${S.meet?`<div class="fr"><span>🚩 <b>${esc(S.meet.time)}</b> ${esc(S.meet.text)}</span><button class="ch" onclick="App.clearMeet()">消す</button></div>`:""}`;
@@ -450,6 +456,7 @@ V.fr=()=>{
  return h};
 AFTER.fr=()=>{if(!SKIMAPS[frResort])leafletMap();const m=$("#smap svg");if(m)m.addEventListener("click",svgClick)};
 function proj(id){const d=SKIMAPS[id];const [s,w,n,e]=d.bbox;const k=Math.cos((s+n)/2*Math.PI/180);const W=(e-w)*k,H=n-s;const vw=400,vh=Math.round(400*H/W);return {vw,vh,p:(lat,lon)=>[((lon-w)*k/W)*vw,((n-lat)/H)*vh],inv:(x,y)=>[n-y/vh*H,w+x/vw*W/k]}}
+const COMPASS=`<svg class="compass" viewBox="-24 -30 48 54" aria-label="上が北"><circle r="19" fill="#fff" stroke="#334155" stroke-width="1.5" opacity=".95"/><path d="M0,-15 L7,5 L0,1 L-7,5Z" fill="#dc2626"/><path d="M0,15 L7,5 L0,1 L-7,5Z" fill="#cbd5e1"/><text y="-21" text-anchor="middle" font-size="11" font-weight="900" fill="#dc2626" font-family="system-ui,sans-serif">N</text></svg>`;
 function skiSvg(id){const d=SKIMAPS[id],P=proj(id);const col={easy:"#16a34a",intermediate:"#dc2626",advanced:"#111827",expert:"#111827",freeride:"#f59e0b"};
  let s=`<svg viewBox="-10 -10 ${P.vw+20} ${P.vh+20}" xmlns="http://www.w3.org/2000/svg"><rect x="-10" y="-10" width="${P.vw+20}" height="${P.vh+20}" fill="#f8fbff"/>`;
  for(const f of d.pistes){s+=`<polyline points="${f.p.map(([a,b])=>P.p(a,b).map(v=>v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="${col[f.d]||"#0284c7"}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`}
@@ -458,7 +465,7 @@ function skiSvg(id){const d=SKIMAPS[id],P=proj(id);const col={easy:"#16a34a",int
  const st=S.rules.stale*60000;
  for(const m of frMembers()){const [x,y]=P.p(m.lat,m.lon);if(x<-10||y<-10||x>P.vw+10||y>P.vh+10)continue;const old=Date.now()-m.t>st;const c=m.me?"#16a34a":old?"#dc2626":"#0284c7";
   s+=`<circle cx="${x}" cy="${y}" r="8" fill="${c}" stroke="#fff" stroke-width="2.5"/><text x="${x+11}" y="${y+4}" font-size="12" font-weight="800" fill="${c}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(m.name)}${old&&!m.me?" ⚠"+ago(m.t):""}</text>`}
- return s+`</svg><div class="mu" style="padding:4px 8px">コースとリフト: © OpenStreetMap contributors(緑=初級 赤=中級 黒=上級 点線=リフト)</div>`}
+ return s+`</svg>${COMPASS}<div class="mu" style="padding:4px 8px">上が北。コースとリフト: © OpenStreetMap contributors(緑=初級 赤=中級 黒=上級 点線=リフト)</div>`}
 function svgClick(ev){if(!pinMode)return;const svg=ev.currentTarget;const pt=svg.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;const p=pt.matrixTransform(svg.getScreenCTM().inverse());const [lat,lon]=proj(frResort).inv(p.x,p.y);setMeet(lat,lon)}
 function setMeet(lat,lon){const time=prompt("集合の時刻(例: 12:00)","12:00");if(time==null){pinMode=false;render();return}const text=prompt("場所のメモ(例: 第2リフト下)","")||"";S.meet={lat,lon,time,text,resort:frResort};pinMode=false;save();render()}
 function loadLeaflet(){return new Promise(ok=>{if(window.L)return ok();const c=document.createElement("link");c.rel="stylesheet";c.href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(c);const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";s.onload=ok;s.onerror=()=>ok();document.head.appendChild(s)})}
@@ -502,13 +509,14 @@ const App={
  async dPhotos(fs){for(const f of [...fs].slice(0,3-draft.photos.length))draft.photos.push(await storePhoto(f,1600));render()},
  dDelPhoto(i){draft.photos.splice(i,1);render()},
  async saveRecord(card){const d=draft;if(!d.resort){toast("スキー場を選んでください");return}
-  const rec={id:d.id||uid("r"),date:d.date,resort:d.resort,weather:d.weather,snowq:d.snowq,stars:d.stars,people:d.people,gear:d.gear,km:d.km===""?"":+d.km,memo:d.memo,photos:d.photos,fresh:d.fresh??null,cardPhoto:d.cardPhoto||0};
+  const rec={id:d.id||uid("r"),date:d.date,resort:d.resort,weather:d.weather,snowq:d.snowq,stars:d.stars,people:d.people,gear:d.gear,km:d.km===""?"":+d.km,memo:d.memo,photos:d.photos,fresh:d.fresh??null,cardPhoto:d.cardPhoto||0,cardGear:(d.cardGear||[]).filter(id=>Object.values(d.gear||{}).includes(id))};
   const i=S.records.findIndex(r=>r.id===rec.id);if(i>=0)S.records[i]=rec;else S.records.push(rec);await save();draft=null;toast("保存しました");go("log",card?"card:"+rec.id:null)},
  async editRecord(id){const r=S.records.find(x=>x.id===id);await Promise.all((r.photos||[]).map(loadPhoto));draft={...r,people:[...(r.people||[])],gear:{...(r.gear||{})},photos:[...(r.photos||[])],km:r.km??"",weatherSet:true};go("log","edit")},
  async delRecord(){if(!confirm("この記録を消しますか?"))return;S.records=S.records.filter(r=>r.id!==draft.id);await save();draft=null;go("log")},
  cancelRecord(){draft=null;go("log")},
  async card(id){const r=S.records.find(x=>x.id===id);await Promise.all((r.photos||[]).map(loadPhoto));go("log","card:"+id)},
  cRatio(k){cardOpt.ratio=k;render()},cShow(k){cardOpt.show[k]=!cardOpt.show[k];render()},
+ cGear(id,gid){const r=S.records.find(x=>x.id===id);const a=r.cardGear||[];r.cardGear=a.includes(gid)?a.filter(x=>x!==gid):[...a,gid];save();render()},
  cPhoto(id,i){S.records.find(x=>x.id===id).cardPhoto=i;save();render()},
  share:shareCard,async download(id){const r=S.records.find(x=>x.id===id);if(!cardBlob)await drawCard(id);dl(new File([cardBlob],`gunpow-${r.date}.jpg`,{type:"image/jpeg"}))},
  // ギア
