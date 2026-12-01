@@ -425,33 +425,65 @@ function setSheet(){const s=sdraft;let h=`<div class="rw"><div class="tt" style=
  h+=`<div style="height:12px"></div><button class="bt pri" onclick="App.saveSet()">保存</button>`;if(!s._new)h+=`<button class="bt dng" onclick="App.delSet()">このセットを消す</button>`;return h}
 function modal(html){$("#modal").innerHTML=html?`<div class="modal" onclick="if(event.target===this)App.closeModal()"><div class="sheet">${html}</div></div>`:""}
 
-/* ---------- 仲間 ---------- */
-let watchId=null,frResort=null,pinMode=false,lmap=null;
+/* ---------- 仲間(Firebase Realtime Database) ---------- */
+const FB_CONFIG={apiKey:"AIzaSyCTNUPQBZL1bW17XDW8bEtHbCxlXXg8Cqs",authDomain:"gunpow-3a0cf.firebaseapp.com",databaseURL:"https://gunpow-3a0cf-default-rtdb.asia-southeast1.firebasedatabase.app",projectId:"gunpow-3a0cf",storageBucket:"gunpow-3a0cf.firebasestorage.app",messagingSenderId:"993298619575",appId:"1:993298619575:web:c41ddb5a5ab4ca87d7c132"};
+const FBU="https://www.gstatic.com/firebasejs/10.12.2/";
+const FB={ok:false,err:null,uid:null,db:null,m:null,unsub:null,data:null,lastSend:0,_p:null,
+ init(){if(this.ok)return Promise.resolve(true);if(this._p)return this._p;this._p=(async()=>{try{
+   const [a,au,d]=await Promise.all([import(FBU+"firebase-app.js"),import(FBU+"firebase-auth.js"),import(FBU+"firebase-database.js")]);
+   const app=a.initializeApp(FB_CONFIG);const auth=au.getAuth(app);if(auth.authStateReady)await auth.authStateReady();else await new Promise(r=>{const u=au.onAuthStateChanged(auth,()=>{u();r()})});
+   if(!auth.currentUser)await au.signInAnonymously(auth);
+   this.uid=auth.currentUser.uid;this.db=d.getDatabase(app);this.m=d;this.ok=true;this.err=null;return true}
+  catch(e){console.warn(e);this.err=e;this._p=null;return false}})();return this._p},
+ ref(p){return this.m.ref(this.db,p)},
+ set(p,v){return this.m.set(this.ref(p),v)},
+ async get(p){return (await this.m.get(this.ref(p))).val()},
+ push(p,v){return this.m.push(this.ref(p),v)},
+ watch(gid){this.stop();this.unsub=this.m.onValue(this.ref("groups/"+gid),sn=>{this.data=sn.val()||{};onGroupData()},e=>{console.warn(e);toast("グループを読めませんでした")})},
+ stop(){if(this.unsub){this.unsub();this.unsub=null}this.data=null}
+};
+let watchId=null,frResort=null,pinMode=false,lmap=null,shareTimer=null,frPending=false,joinPrefill="";
 const DEMO=[{name:"たけし",dx:.25,dy:.35,ago:3},{name:"ゆうき",dx:.6,dy:.55,ago:8},{name:"まさと",dx:.45,dy:.2,ago:47}];
-function frMembers(){const out=[];if(S.group&&S.group.me&&S.group.me.lat)out.push({name:S.nick||"自分",me:true,lat:S.group.me.lat,lon:S.group.me.lon,t:S.group.me.t});
- if(S.demo){const r=R(frResort);const b=SKIMAPS[frResort]?SKIMAPS[frResort].bbox:[r.lat-.01,r.lon-.012,r.lat+.01,r.lon+.012];DEMO.forEach(d=>out.push({name:d.name+"(見本)",lat:b[2]-(b[2]-b[0])*d.dy,lon:b[1]+(b[3]-b[1])*d.dx,t:Date.now()-d.ago*60000}))}
- return out}
+const GID_CH="abcdefghjkmnpqrstuvwxyz23456789";
+function newGid(){const a=new Uint32Array(20);crypto.getRandomValues(a);return [...a].map(x=>GID_CH[x%GID_CH.length]).join("")}
+const gidCode=g=>g.match(/.{1,4}/g).join("-");
+function normGid(t){t=String(t||"").trim();const m=t.match(/[?&]g=([a-z0-9]+)/i);if(m)t=m[1];return t.toLowerCase().replace(/[^a-z0-9]/g,"")}
+const online=()=>S.group&&S.group.gid&&FB.ok;
+const inviteUrl=()=>`${location.origin}${location.pathname}?g=${S.group.gid}`;
+function onGroupData(){const d=FB.data||{};if(S.group){if(d.meta)S.group.name=d.meta.name;const names=Object.entries(d.members||{}).filter(([u])=>u!==FB.uid).map(([,m])=>m.name);S.group.members=[...new Set([...(S.group.members||[]),...names])];save()}
+ if(cur!=="fr")return;const a=document.activeElement;if(pinMode||(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))){frPending=true;return}render()}
+document.addEventListener("focusout",()=>setTimeout(()=>{if(frPending&&cur==="fr"){const a=document.activeElement;if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))){frPending=false;render()}}},300));
+function MEET(){return S.group&&S.group.gid?(FB.data&&FB.data.meet)||null:S.meet}
+function MSGS(){if(S.group&&S.group.gid)return Object.values((FB.data&&FB.data.msgs)||{}).sort((a,b)=>a.t-b.t);return S.msgs}
+function frMembers(){const out=[];const g=S.group;
+ if(g&&g.gid&&FB.data){for(const [u,m] of Object.entries(FB.data.members||{}))out.push({name:m.name,me:u===FB.uid,lat:m.lat,lon:m.lon,t:m.t,has:m.lat!=null})}
+ else if(g&&g.me&&g.me.lat)out.push({name:S.nick||"自分",me:true,lat:g.me.lat,lon:g.me.lon,t:g.me.t,has:true});
+ if(S.demo){const r=R(frResort);const b=SKIMAPS[frResort]?SKIMAPS[frResort].bbox:[r.lat-.01,r.lon-.012,r.lat+.01,r.lon+.012];DEMO.forEach(d=>out.push({name:d.name+"(見本)",lat:b[2]-(b[2]-b[0])*d.dy,lon:b[1]+(b[3]-b[1])*d.dx,t:Date.now()-d.ago*60000,has:true}))}
+ return out.sort((a,b)=>b.me-a.me)}
 V.fr=()=>{
  if(!frResort)frResort=(S.group&&S.group.resort)||S.favs[0]||"marunuma";
- let h=`<div class="note">試し版: 今は位置がこのスマホの中だけで動きます。仲間と位置をやり取りする仕組み(サーバー)は、公開するときにつなぎます。「見本の仲間」で見た目を確かめられます。</div>`;
- if(!S.group){h+=`<div class="cd"><div class="tt">今日のグループ</div><div class="mu" style="margin-bottom:8px">グループは行く日ごとに作ります。幹事が作って、合言葉を仲間に配ります。</div>
-  <div class="lb">あなたの名前(仲間に表示)</div><input id="nick" value="${esc(S.nick)}" placeholder="例: ふるし">
+ let h="";
+ if(FB.err&&!FB.ok)h+=`<div class="note">サーバーにつながりません。電波を確かめてください(MulmoClaudeの画面の中では使えません。Safariで開いてください)。<button class="bt sm sec" style="margin-top:6px" onclick="App.retryFB()">もう一度つなぐ</button></div>`;
+ if(!S.group){h+=`<div class="cd"><div class="tt">今日のグループ</div><div class="mu" style="margin-bottom:8px">グループは行く日ごとに作ります。幹事が作って、招待のリンクかQRコードを仲間に送ります。</div>
+  <div class="lb">あなたの名前(仲間に表示)</div><input id="nick" maxlength="20" value="${esc(S.nick)}" placeholder="例: ふるし">
   <div class="lb">スキー場</div><select id="gres">${sortedResorts().map(r=>`<option value="${r.id}" ${frResort===r.id?"selected":""}>${r.name}</option>`).join("")}</select>
-  <div style="height:10px"></div><button class="bt pri" onclick="App.makeGroup()">グループを作る</button><div class="lb">合言葉で入る</div><input id="gcode" placeholder="例: ゆき-4821"><div style="height:8px"></div><button class="bt sec" onclick="App.joinGroup()">入る</button></div>`}
- else{const g=S.group;h+=`<div class="cd rw"><div><b>${esc(g.name)}</b><div class="mu">合言葉: <b style="font-size:15px;color:#0f172a">${esc(g.code)}</b>(${md(g.date)})</div></div><button class="bt sm gry" onclick="App.leaveGroup()">抜ける</button></div>`}
+  <div style="height:10px"></div><button class="bt pri" onclick="App.makeGroup()">グループを作る</button><div class="lb">合言葉で入る(招待のリンクを開いた人は入力ずみ)</div><input id="gcode" value="${esc(joinPrefill)}" placeholder="例: abcd-efgh-jkmn-pqrs-tuvw" autocapitalize="off" autocomplete="off"><div style="height:8px"></div><button class="bt sec" onclick="App.joinGroup()">入る</button></div>`}
+ else{const g=S.group;const n=FB.data?Object.keys(FB.data.members||{}).length:0;
+  h+=`<div class="cd"><div class="rw"><div><b>${esc(g.name)}</b><div class="mu">${md(g.date)}・${g.gid?(FB.ok&&FB.data?`🟢 つながっています(${n}人)`:"⚪ つないでいます…"):"この端末だけ"}</div></div><button class="bt sm gry" onclick="App.leaveGroup()">抜ける</button></div>
+  ${g.gid?`<div class="mu" style="margin-top:6px">合言葉: <b style="font-size:14px;color:#0f172a;letter-spacing:.5px">${gidCode(g.gid)}</b></div><div style="margin-top:6px"><button class="bt sm pri" onclick="App.invite()">📤 仲間を招待</button><button class="bt sm sec" onclick="App.qr()">QRコード</button></div>`:""}</div>`}
  h+=`<div style="margin:4px 0 6px"><select onchange="App.frRes(this.value)">${sortedResorts().map(r=>`<option value="${r.id}" ${frResort===r.id?"selected":""}>${r.name}${SKIMAPS[r.id]?"(自作マップ)":""}</option>`).join("")}</select></div>`;
  h+=SKIMAPS[frResort]?`<div class="map" id="smap">${skiSvg(frResort)}</div>`:`<div class="map" style="border:0">${COMPASS}<div id="lmap"></div></div><div class="mu" style="padding:4px 2px">上が北</div>`;
  if(pinMode)h+=`<div class="note">地図の集合場所を押してください</div>`;
- const ms=frMembers();const st=S.rules.stale*60000;
- h+=`<div class="cd" style="margin-top:8px">${S.meet?`<div class="fr"><span>🚩 <b>${esc(S.meet.time)}</b> ${esc(S.meet.text)}</span><button class="ch" onclick="App.clearMeet()">消す</button></div>`:""}`;
+ const ms=frMembers();const st=S.rules.stale*60000;const mt=MEET();
+ h+=`<div class="cd" style="margin-top:8px">${mt?`<div class="fr"><span>🚩 <b>${esc(mt.time)}</b> ${esc(mt.text)}${mt.by?`<span class="mu"> (${esc(mt.by)})</span>`:""}</span><button class="ch" onclick="App.clearMeet()">消す</button></div>`:""}`;
  if(!ms.length)h+=`<div class="mu">まだ誰の位置もありません。下の「位置共有 ON」で自分の位置を出せます。</div>`;
- for(const m of ms){const old=Date.now()-m.t>st;h+=`<div class="fr"><span><span class="dot" style="background:${m.me?"#16a34a":old?"#dc2626":"#0284c7"}"></span><b>${esc(m.name)}</b></span><span class="${old?"stale":"mu"}">${old?"⚠ ":""}${ago(m.t)}${old&&!m.me?" ・最後の位置":""}</span></div>`}
+ for(const m of ms){const old=m.has&&Date.now()-m.t>st;h+=`<div class="fr"><span><span class="dot" style="background:${!m.has?"#cbd5e1":m.me?"#16a34a":old?"#dc2626":"#0284c7"}"></span><b>${esc(m.name)}</b>${m.me?'<span class="mu"> (自分)</span>':""}</span><span class="${old?"stale":"mu"}">${!m.has?"位置なし":(old?"⚠ ":"")+ago(m.t)+(old&&!m.me?" ・最後の位置":"")}</span></div>`}
  h+=`</div>`;
- h+=`<div class="cd"><div class="tt">ひとこと</div>${S.msgs.slice(-6).map(m=>`<div class="fr"><span><b>${esc(m.from)}</b> ${esc(m.text)}</span><span class="mu">${new Date(m.t).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span></div>`).join("")}
-  <div>${["先に昼行ってる","リフト下で待ってる","もう1本行く","そろそろ帰る"].map(t=>`<button class="ch" onclick="App.msg('${t}')">${t}</button>`).join("")}</div><div class="rw"><input id="msgin" placeholder="メッセージ"><button class="bt sm pri" style="margin:0" onclick="App.msg()">送る</button></div></div>`;
- const on=watchId!=null;
- h+=`<button class="bt ${on?"dng":"pri"}" onclick="App.toggleShare()">📍 位置共有 ${on?"ON(押すと止める)":"OFF(押すと始める)"}</button><button class="bt sec" onclick="App.pin()">🚩 集合ピンを立てる</button>
- <button class="bt gry" onclick="App.toggleDemo()">${S.demo?"見本の仲間を消す":"見本の仲間を表示"}</button>${S.group&&S.group.me&&S.group.me.lat?`<button class="bt gry" onclick="App.clearMe()">私の位置を消す</button>`:""}
+ h+=`<div class="cd"><div class="tt">ひとこと</div>${MSGS().slice(-8).map(m=>`<div class="fr"><span><b>${esc(m.from)}</b> ${esc(m.text)}</span><span class="mu">${new Date(m.t).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span></div>`).join("")}
+  <div>${["先に昼行ってる","リフト下で待ってる","もう1本行く","そろそろ帰る"].map(t=>`<button class="ch" onclick="App.msg('${t}')">${t}</button>`).join("")}</div><div class="rw"><input id="msgin" maxlength="100" placeholder="メッセージ"><button class="bt sm pri" style="margin:0" onclick="App.msg()">送る</button></div></div>`;
+ const on=watchId!=null;const me=ms.find(m=>m.me&&m.has);
+ h+=`<button class="bt ${on?"dng":"pri"}" onclick="App.toggleShare()">📍 位置共有 ${on?"ON(押すと止める)":"OFF(押すと始める)"}</button>${on?'<div class="mu" style="margin:-4px 2px 8px">画面を開いている間、30秒ごとに位置を送ります。止めても最後の位置は仲間に残ります。</div>':""}<button class="bt sec" onclick="App.pin()">🚩 集合ピンを立てる</button>
+ <button class="bt gry" onclick="App.toggleDemo()">${S.demo?"見本の仲間を消す":"見本の仲間を表示"}</button>${me?`<button class="bt gry" onclick="App.clearMe()">私の位置を消す</button>`:""}
  <div class="cd"><div class="tt">アプリを閉じている間は</div><div class="mu">Webアプリは閉じると位置を送れません。閉じている間は、Googleマップの「現在地の共有」を仲間どうしで使ってください(プロフィール画像 → 現在地の共有)。</div><a class="bt sm sec" style="margin-top:8px" target="_blank" rel="noopener" href="https://www.google.com/maps">Googleマップを開く</a></div>`;
  return h};
 AFTER.fr=()=>{if(!SKIMAPS[frResort])leafletMap();const m=$("#smap svg");if(m)m.addEventListener("click",svgClick)};
@@ -461,24 +493,31 @@ function skiSvg(id){const d=SKIMAPS[id],P=proj(id);const col={easy:"#16a34a",int
  let s=`<svg viewBox="-10 -10 ${P.vw+20} ${P.vh+20}" xmlns="http://www.w3.org/2000/svg"><rect x="-10" y="-10" width="${P.vw+20}" height="${P.vh+20}" fill="#f8fbff"/>`;
  for(const f of d.pistes){s+=`<polyline points="${f.p.map(([a,b])=>P.p(a,b).map(v=>v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="${col[f.d]||"#0284c7"}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`}
  for(const f of d.lifts){const pts=f.p.map(([a,b])=>P.p(a,b));s+=`<polyline points="${pts.map(v=>v.map(x=>x.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="5 3"/>`;const m=pts[Math.floor(pts.length/2)];if(f.n)s+=`<text x="${m[0]+4}" y="${m[1]}" font-size="9" fill="#334155">${esc(f.n)}</text>`}
- if(S.meet&&S.meet.resort===id){const [x,y]=P.p(S.meet.lat,S.meet.lon);s+=`<text x="${x-6}" y="${y}" font-size="20">🚩</text><text x="${x+12}" y="${y-4}" font-size="11" font-weight="700" fill="#b91c1c">${esc(S.meet.time)} ${esc(S.meet.text)}</text>`}
+ const mt=MEET();if(mt&&(!mt.resort||mt.resort===id)){const [x,y]=P.p(mt.lat,mt.lon);s+=`<text x="${x-6}" y="${y}" font-size="20">🚩</text><text x="${x+12}" y="${y-4}" font-size="11" font-weight="700" fill="#b91c1c">${esc(mt.time)} ${esc(mt.text)}</text>`}
  const st=S.rules.stale*60000;
- for(const m of frMembers()){const [x,y]=P.p(m.lat,m.lon);if(x<-10||y<-10||x>P.vw+10||y>P.vh+10)continue;const old=Date.now()-m.t>st;const c=m.me?"#16a34a":old?"#dc2626":"#0284c7";
+ for(const m of frMembers().filter(m=>m.has)){const [x,y]=P.p(m.lat,m.lon);if(x<-10||y<-10||x>P.vw+10||y>P.vh+10)continue;const old=Date.now()-m.t>st;const c=m.me?"#16a34a":old?"#dc2626":"#0284c7";
   s+=`<circle cx="${x}" cy="${y}" r="8" fill="${c}" stroke="#fff" stroke-width="2.5"/><text x="${x+11}" y="${y+4}" font-size="12" font-weight="800" fill="${c}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(m.name)}${old&&!m.me?" ⚠"+ago(m.t):""}</text>`}
  return s+`</svg>${COMPASS}<div class="mu" style="padding:4px 8px">上が北。コースとリフト: © OpenStreetMap contributors(緑=初級 赤=中級 黒=上級 点線=リフト)</div>`}
 function svgClick(ev){if(!pinMode)return;const svg=ev.currentTarget;const pt=svg.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;const p=pt.matrixTransform(svg.getScreenCTM().inverse());const [lat,lon]=proj(frResort).inv(p.x,p.y);setMeet(lat,lon)}
-function setMeet(lat,lon){const time=prompt("集合の時刻(例: 12:00)","12:00");if(time==null){pinMode=false;render();return}const text=prompt("場所のメモ(例: 第2リフト下)","")||"";S.meet={lat,lon,time,text,resort:frResort};pinMode=false;save();render()}
+function setMeet(lat,lon){const time=prompt("集合の時刻(例: 12:00)","12:00");if(time==null){pinMode=false;render();return}const text=(prompt("場所のメモ(例: 第2リフト下)","")||"").slice(0,40);pinMode=false;const m={lat,lon,time:time.slice(0,10),text,resort:frResort,by:S.nick||"",t:Date.now()};if(online())FB.set(`groups/${S.group.gid}/meet`,m).catch(e=>toast("ピンを送れませんでした"));else{S.meet=m;save()}render()}
 function loadLeaflet(){return new Promise(ok=>{if(window.L)return ok();const c=document.createElement("link");c.rel="stylesheet";c.href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(c);const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";s.onload=ok;s.onerror=()=>ok();document.head.appendChild(s)})}
 async function leafletMap(){await loadLeaflet();const el=$("#lmap");if(!el||!window.L)return;const r=R(frResort);lmap=L.map(el).setView([r.lat,r.lon],14);
  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:18,attribution:"© OpenStreetMap"}).addTo(lmap);
  L.tileLayer("https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png",{maxZoom:18,attribution:"pistes © OpenSnowMap"}).addTo(lmap);
- const st=S.rules.stale*60000;for(const m of frMembers()){const old=Date.now()-m.t>st;L.circleMarker([m.lat,m.lon],{radius:9,color:"#fff",weight:3,fillColor:m.me?"#16a34a":old?"#dc2626":"#0284c7",fillOpacity:1}).addTo(lmap).bindTooltip(m.name+(old?" ⚠"+ago(m.t):""),{permanent:true,direction:"right"})}
- if(S.meet&&S.meet.resort===frResort)L.marker([S.meet.lat,S.meet.lon]).addTo(lmap).bindTooltip("🚩 "+S.meet.time+" "+S.meet.text,{permanent:true});
+ const st=S.rules.stale*60000;for(const m of frMembers().filter(m=>m.has)){const old=Date.now()-m.t>st;L.circleMarker([m.lat,m.lon],{radius:9,color:"#fff",weight:3,fillColor:m.me?"#16a34a":old?"#dc2626":"#0284c7",fillOpacity:1}).addTo(lmap).bindTooltip(m.name+(old?" ⚠"+ago(m.t):""),{permanent:true,direction:"right"})}
+ const mt=MEET();if(mt&&(!mt.resort||mt.resort===frResort))L.marker([mt.lat,mt.lon]).addTo(lmap).bindTooltip("🚩 "+mt.time+" "+mt.text,{permanent:true});
  lmap.on("click",e=>{if(pinMode)setMeet(e.latlng.lat,e.latlng.lng)})}
+function sendPos(force){const p=S.lastPos;if(!p||!online())return;if(!force&&Date.now()-FB.lastSend<25000)return;FB.lastSend=Date.now();
+ FB.set(`groups/${S.group.gid}/members/${FB.uid}`,{name:S.nick||"名無し",lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),acc:Math.round(p.acc||0),t:Date.now()}).catch(e=>console.warn(e))}
 function startShare(){if(!navigator.geolocation){toast("このブラウザでは位置が使えません");return}
- watchId=navigator.geolocation.watchPosition(p=>{if(!S.group)S.group={name:"自分だけ",code:"-",date:today(),members:[],resort:frResort};S.group.me={lat:p.coords.latitude,lon:p.coords.longitude,t:Date.now()};S.lastPos={lat:p.coords.latitude,lon:p.coords.longitude,t:Date.now()};save();if(cur==="fr"&&!pinMode)render()},
-  e=>{toast(e.code===1?"位置の利用が許可されていません(この画面の中では使えないことがあります)":"位置が取れませんでした");stopShare();if(cur==="fr")render()},{enableHighAccuracy:true,maximumAge:20000,timeout:30000})}
-function stopShare(){if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null}
+ if(S.group&&S.group.gid&&!FB.ok)toast("サーバーにつながっていないので、位置はこのスマホの中だけです");
+ watchId=navigator.geolocation.watchPosition(p=>{const first=!S.lastPos||!S.group||!S.group.me;S.lastPos={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};
+   if(!S.group)S.group={name:"自分だけ",date:today(),members:[],resort:frResort};S.group.me={lat:p.coords.latitude,lon:p.coords.longitude,t:Date.now()};save();sendPos(first);if(cur==="fr"&&!S.group.gid&&!pinMode)render()},
+  e=>{toast(e.code===1?"位置の利用が許可されていません(設定 → Safari → 位置情報)":"位置が取れませんでした");stopShare();if(cur==="fr")render()},{enableHighAccuracy:true,maximumAge:20000,timeout:30000});
+ // 動かずにいても「〇分前」が古くならないよう、30秒ごとに最後の位置を送り直す
+ shareTimer=setInterval(()=>sendPos(true),30000)}
+function stopShare(){if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;if(shareTimer)clearInterval(shareTimer);shareTimer=null}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&watchId!=null)sendPos(true)});
 
 /* ---------- 設定 ---------- */
 function settingsSheet(){const r=S.rules;const f=(k,l,u)=>`<div class="rw" style="margin-bottom:6px"><span>${l}</span><span style="display:flex;align-items:center;gap:4px"><input type="number" style="width:86px" value="${r[k]}" onchange="App.rule('${k}',this.value)">${u}</span></div>`;
@@ -538,15 +577,35 @@ const App={
  async importAll(f){if(!f)return;try{const d=JSON.parse(await f.text());if(d.app!=="gunpow")throw 0;if(!confirm("今のデータを、このファイルの内容で置き換えますか?"))return;for(const k in d.photos)await DB.set(k,d.photos[k]);S={...DEF(),...d.state,wx:S.wx,ens:S.ens};await save();render();toast("読み込みました")}catch(e){toast("ぐんパウのバックアップファイルではありません")}},
  // 仲間
  frRes(id){frResort=id;render()},
- makeGroup(){const nick=$("#nick").value.trim();if(!nick){toast("名前を入れてください");return}S.nick=nick;const res=$("#gres").value;frResort=res;const words=["ゆき","パウ","こな","しろ","ふぶき","つらら"];const code=words[Math.floor(Math.random()*words.length)]+"-"+String(Math.floor(1000+Math.random()*9000));
-  S.group={name:`${R(res).name} ${md(today())}`,code,date:today(),resort:res,members:[nick],me:null};save();render();toast("合言葉: "+code)},
- joinGroup(){const nick=$("#nick").value.trim(),code=$("#gcode").value.trim();if(!nick||!code){toast("名前と合言葉を入れてください");return}S.nick=nick;S.group={name:"合言葉 "+code,code,date:today(),resort:frResort,members:[nick],me:null};save();render();toast("試し版なので、仲間の位置はまだ届きません")},
- leaveGroup(){if(!confirm("グループを抜けますか?(あなたの最後の位置も消えます)"))return;stopShare();(S.group.members||[]).forEach(m=>m!==S.nick&&!S.people.includes(m)&&S.people.push(m));S.group=null;S.meet=null;save();render()},
+ async retryFB(){FB.err=null;render();if(await FB.init()){if(S.group&&S.group.gid)FB.watch(S.group.gid)}render()},
+ async makeGroup(){const nick=$("#nick").value.trim().slice(0,20);if(!nick){toast("名前を入れてください");return}S.nick=nick;const res=$("#gres").value;frResort=res;
+  toast("グループを作っています…");if(!await FB.init()){toast("サーバーにつながりません");render();return}
+  const gid=newGid(),name=`${R(res).name} ${md(today())}`;
+  try{await FB.set(`groups/${gid}/meta`,{name,date:today(),resort:res,created:Date.now()});await FB.set(`groups/${gid}/members/${FB.uid}`,{name:nick,t:Date.now()})}catch(e){console.warn(e);toast("作れませんでした");return}
+  S.group={gid,name,date:today(),resort:res,members:[nick]};S.meet=null;save();FB.watch(gid);render();App.invite()},
+ async joinGroup(){const nick=$("#nick").value.trim().slice(0,20),gid=normGid($("#gcode").value);if(!nick){toast("名前を入れてください");return}if(gid.length<16){toast("合言葉が短すぎます。招待のリンクから開くと確実です");return}S.nick=nick;
+  if(!await FB.init()){toast("サーバーにつながりません");render();return}
+  let meta=null;try{meta=await FB.get(`groups/${gid}/meta`)}catch(e){}
+  if(!meta){toast("グループが見つかりません。合言葉を確かめてください");return}
+  if(meta.date!==today()&&!confirm(`これは ${md(meta.date)} のグループです。入りますか?`))return;
+  try{await FB.set(`groups/${gid}/members/${FB.uid}`,{name:nick,t:Date.now()})}catch(e){toast("入れませんでした");return}
+  joinPrefill="";S.group={gid,name:meta.name,date:meta.date,resort:meta.resort,members:[nick]};if(meta.resort)frResort=meta.resort;S.meet=null;save();FB.watch(gid);render();toast("入りました")},
+ async leaveGroup(){if(!confirm("グループを抜けますか?(あなたの最後の位置も消えます)"))return;stopShare();const g=S.group;
+  if(g.gid&&FB.ok){try{await FB.set(`groups/${g.gid}/members/${FB.uid}`,null)}catch(e){}FB.stop()}
+  (g.members||[]).forEach(m=>m!==S.nick&&!S.people.includes(m)&&S.people.push(m));S.group=null;S.meet=null;save();render()},
+ async invite(){const g=S.group;if(!g||!g.gid)return;const url=inviteUrl();const text=`ぐんパウの「${g.name}」のグループに入ってね。リンクを開いて名前を入れるだけ(合言葉 ${gidCode(g.gid)})`;
+  if(navigator.share){try{await navigator.share({title:"ぐんパウ",text,url});return}catch(e){if(e.name==="AbortError")return}}
+  try{await navigator.clipboard.writeText(text+"\n"+url);toast("招待のリンクをコピーしました")}catch(e){prompt("このリンクを仲間に送ってください",url)}},
+ async qr(){const url=inviteUrl();await new Promise(ok=>{if(window.qrcode)return ok();const sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js";sc.onload=ok;sc.onerror=ok;document.head.appendChild(sc)});
+  if(!window.qrcode){toast("QRコードを作れませんでした");return}const q=qrcode(0,"M");q.addData(url);q.make();
+  modal(`<div class="rw"><div class="tt" style="font-size:18px">仲間に読み取ってもらう</div><button class="ch" onclick="App.closeModal()">✕</button></div><div style="background:#fff;border-radius:12px;padding:16px;text-align:center">${q.createSvgTag({cellSize:6,margin:2,scalable:true}).replace("<svg ",'<svg style="width:100%;max-width:300px;height:auto" ')}</div><div class="mu" style="margin-top:8px;text-align:center">${esc(S.group.name)}<br>カメラで読み取ると、このグループに入る画面が開きます</div>`)},
  toggleShare(){if(watchId!=null)stopShare();else startShare();render()},
- clearMe(){if(S.group)S.group.me=null;stopShare();save();render()},
+ async clearMe(){stopShare();if(S.group)S.group.me=null;S.lastPos=null;if(online()){try{await FB.set(`groups/${S.group.gid}/members/${FB.uid}`,{name:S.nick||"名無し",t:Date.now()})}catch(e){}}save();render();toast("あなたの位置を消しました")},
  toggleDemo(){S.demo=!S.demo;save();render()},
- pin(){pinMode=true;render();toast("地図の集合場所を押してください")},clearMeet(){S.meet=null;save();render()},
- msg(t){const i=$("#msgin");const text=t||(i&&i.value.trim());if(!text)return;S.msgs.push({from:S.nick||"自分",text,t:Date.now()});S.msgs=S.msgs.slice(-30);save();render()}
+ pin(){pinMode=true;render();toast("地図の集合場所を押してください")},
+ clearMeet(){if(online())FB.set(`groups/${S.group.gid}/meet`,null).catch(()=>toast("消せませんでした"));else{S.meet=null;save()}render()},
+ msg(t){const i=$("#msgin");const text=(t||(i&&i.value.trim())||"").slice(0,100);if(!text)return;if(i)i.value="";
+  if(online())FB.push(`groups/${S.group.gid}/msgs`,{uid:FB.uid,from:S.nick||"名無し",text,t:Date.now()}).catch(()=>toast("送れませんでした"));else{S.msgs.push({from:S.nick||"自分",text,t:Date.now()});S.msgs=S.msgs.slice(-30);save()}render()}
 };
 window.App=App;
 
@@ -554,7 +613,11 @@ window.App=App;
 (async()=>{
  try{await DB.open();S=await DB.get("state")}catch(e){console.warn(e)}
  if(!S){S=DEF();}else S={...DEF(),...S,rules:{...DEF().rules,...(S.rules||{})}};
- if(S.group&&S.group.date!==today()){(S.group.members||[]).forEach(m=>m!==S.nick&&!S.people.includes(m)&&S.people.push(m));S.group=null;S.meet=null}
+ const gq=new URLSearchParams(location.search).get("g");if(gq){joinPrefill=gidCode(normGid(gq));history.replaceState(null,"",location.pathname);cur="fr"}
+ if(S.group&&!S.group.gid&&S.group.name!=="自分だけ")S.group=null; // 試し版の古いグループ
+ if(S.group&&S.group.date!==today()){const old=S.group;(old.members||[]).forEach(m=>m!==S.nick&&!S.people.includes(m)&&S.people.push(m));S.group=null;S.meet=null;
+  if(old.gid)FB.init().then(ok=>ok&&FB.set(`groups/${old.gid}/members/${FB.uid}`,null).catch(()=>{}))} // 前の日の自分の位置を消す
+ else if(S.group&&S.group.gid)FB.init().then(ok=>{if(ok&&S.group)FB.watch(S.group.gid);if(cur==="fr")render()});
  await save();
  if(!DB.db)setTimeout(()=>toast("この画面ではデータの保存が限られます(公開版では大丈夫)"),800);
  const gp=S.gear.map(g=>g.photo).filter(Boolean);await Promise.all(gp.map(loadPhoto));
